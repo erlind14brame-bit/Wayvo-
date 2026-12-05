@@ -1,0 +1,174 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and daily plan creation rate-limit counter. Owner-only read/write to isolate PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google Sign-In (0 to 120 chars)."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Optional user email address (owner-only, max 256 chars)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional avatar URL (max 500 chars)."
+        },
+        "rateLimitDate": {
+          "type": "string",
+          "description": "ISO date string YYYY-MM-DD for the daily plan creation quota."
+        },
+        "plansCreatedToday": {
+          "type": "integer",
+          "description": "Number of AI plans created on rateLimitDate (0 to 10)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "rateLimitDate", "plansCreatedToday", "createdAt", "updatedAt"]
+    },
+    "Plan": {
+      "title": "Plan",
+      "description": "A user goal broken into a bounded vertical trail of up to 50 actionable steps with dependencies, due dates, and progress counts.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching parent users/{userId}."
+        },
+        "goal": {
+          "type": "string",
+          "description": "Original goal typed by the user in plain language (1 to 1000 chars)."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short plan title (1 to 200 chars)."
+        },
+        "summary": {
+          "type": "string",
+          "description": "One or two sentence plan summary (0 to 1000 chars)."
+        },
+        "startDateEpochDay": {
+          "type": "integer",
+          "description": "Start date stored as UTC epoch day."
+        },
+        "targetDateEpochDay": {
+          "type": "integer",
+          "description": "Optional target completion date stored as UTC epoch day."
+        },
+        "shareId": {
+          "type": "string",
+          "description": "Optional ID of the published read-only snapshot in shared_plans."
+        },
+        "steps": {
+          "type": "array",
+          "description": "Ordered list of up to 50 PlanStep maps (stepId, title, description, dayOffset, dueDateEpochDay, cost, documents, dependsOn, sourceHint, completed, position)."
+        },
+        "completedCount": {
+          "type": "integer",
+          "description": "Count of completed steps (0 to 50)."
+        },
+        "totalCount": {
+          "type": "integer",
+          "description": "Total number of steps (0 to 50)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "goal", "title", "summary", "startDateEpochDay", "steps", "completedCount", "totalCount", "createdAt", "updatedAt"]
+    },
+    "SharedPlan": {
+      "title": "SharedPlan",
+      "description": "Read-only shareable snapshot of a plan containing no user PII, accessible by exact shareId.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID who published the snapshot."
+        },
+        "sourcePlanId": {
+          "type": "string",
+          "description": "Document ID of the owner's source plan."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short plan title (1 to 200 chars)."
+        },
+        "summary": {
+          "type": "string",
+          "description": "One or two sentence plan summary (0 to 1000 chars)."
+        },
+        "startDateEpochDay": {
+          "type": "integer",
+          "description": "Start date stored as UTC epoch day."
+        },
+        "targetDateEpochDay": {
+          "type": "integer",
+          "description": "Optional target completion date stored as UTC epoch day."
+        },
+        "steps": {
+          "type": "array",
+          "description": "Ordered read-only list of up to 50 PlanStep maps."
+        },
+        "completedCount": {
+          "type": "integer",
+          "description": "Count of completed steps (0 to 50)."
+        },
+        "totalCount": {
+          "type": "integer",
+          "description": "Total number of steps (0 to 50)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["ownerId", "sourcePlanId", "title", "summary", "startDateEpochDay", "steps", "completedCount", "totalCount", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile and daily plan generation rate-limit state."
+    },
+    "/users/{userId}/plans/{planId}": {
+      "schema": { "$ref": "#/entities/Plan" },
+      "description": "Private user-scoped step-by-step plans and progress."
+    },
+    "/shared_plans/{shareId}": {
+      "schema": { "$ref": "#/entities/SharedPlan" },
+      "description": "Read-only plan snapshots opened by exact shareId deep link."
+    }
+  }
+}

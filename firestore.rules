@@ -1,0 +1,200 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidStepsList(steps) {
+      return steps is list &&
+             steps.size() <= 50 &&
+             (steps.size() == 0 || steps[0] is map);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidId(data.userId) &&
+             data.displayName is string &&
+             data.displayName.size() <= 120 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 256)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.rateLimitDate is string &&
+             data.rateLimitDate.size() >= 8 &&
+             data.rateLimitDate.size() <= 16 &&
+             data.plansCreatedToday is int &&
+             data.plansCreatedToday >= 0 &&
+             data.plansCreatedToday <= 10 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPlan(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.goal is string &&
+             data.goal.size() >= 1 &&
+             data.goal.size() <= 1000 &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 200 &&
+             data.summary is string &&
+             data.summary.size() <= 1000 &&
+             data.startDateEpochDay is int &&
+             data.startDateEpochDay >= 0 &&
+             data.startDateEpochDay <= 100000 &&
+             (!('targetDateEpochDay' in data) || (data.targetDateEpochDay is int && data.targetDateEpochDay >= 0 && data.targetDateEpochDay <= 100000)) &&
+             (!('shareId' in data) || (isValidId(data.shareId) && data.shareId.size() <= 64)) &&
+             isValidStepsList(data.steps) &&
+             data.completedCount is int &&
+             data.completedCount >= 0 &&
+             data.completedCount <= 50 &&
+             data.totalCount is int &&
+             data.totalCount >= 0 &&
+             data.totalCount <= 50 &&
+             data.completedCount <= data.totalCount &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSharedPlan(data) {
+      return data.ownerId is string &&
+             data.ownerId == request.auth.uid &&
+             isValidId(data.ownerId) &&
+             isValidId(data.sourcePlanId) &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 200 &&
+             data.summary is string &&
+             data.summary.size() <= 1000 &&
+             data.startDateEpochDay is int &&
+             data.startDateEpochDay >= 0 &&
+             data.startDateEpochDay <= 100000 &&
+             (!('targetDateEpochDay' in data) || (data.targetDateEpochDay is int && data.targetDateEpochDay >= 0 && data.targetDateEpochDay <= 100000)) &&
+             isValidStepsList(data.steps) &&
+             data.completedCount is int &&
+             data.completedCount >= 0 &&
+             data.completedCount <= 50 &&
+             data.totalCount is int &&
+             data.totalCount >= 0 &&
+             data.totalCount <= 50 &&
+             data.completedCount <= data.totalCount &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Collection: /users/{userId} (PII Isolated, Owner Only) ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'rateLimitDate', 'plansCreatedToday', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'rateLimitDate', 'plansCreatedToday', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action: Sync Google profile fields
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt']) ||
+                         // Action: Update daily rate-limit counter (max 10/day enforced in isValidUserProfile)
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['rateLimitDate', 'plansCreatedToday', 'updatedAt']) &&
+                           (
+                             (incoming().rateLimitDate == existing().rateLimitDate && incoming().plansCreatedToday == existing().plansCreatedToday + 1) ||
+                             (incoming().rateLimitDate != existing().rateLimitDate && incoming().plansCreatedToday == 1)
+                           )
+                         )
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- Subcollection: /users/{userId}/plans/{planId} ---
+      match /plans/{planId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(planId);
+        allow list: if isOwner(userId) && isValidId(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(planId) &&
+                         incoming().keys().hasAll(['userId', 'goal', 'title', 'summary', 'startDateEpochDay', 'steps', 'completedCount', 'totalCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'goal', 'title', 'summary', 'startDateEpochDay', 'targetDateEpochDay', 'shareId', 'steps', 'completedCount', 'totalCount', 'createdAt', 'updatedAt']) &&
+                         isValidPlan(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(planId) &&
+                         isValidPlan(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt && (
+                           // Action: Update steps/progress (toggle, snooze, edit, add, delete, reorder)
+                           incoming().diff(existing()).affectedKeys().hasOnly(['steps', 'completedCount', 'totalCount', 'updatedAt']) ||
+                           // Action: Revise plan via AI or edit metadata
+                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'targetDateEpochDay', 'steps', 'completedCount', 'totalCount', 'updatedAt']) ||
+                           // Action: Attach shareId snapshot reference
+                           incoming().diff(existing()).affectedKeys().hasOnly(['shareId', 'updatedAt'])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(planId);
+      }
+    }
+
+    // --- Collection: /shared_plans/{shareId} (Read-only non-PII snapshots) ---
+    match /shared_plans/{shareId} {
+      // Any signed-in user with the exact unguessable shareId can read this read-only plan
+      allow get: if isSignedIn() && isValidId(shareId);
+      // Listing is restricted strictly to the snapshot owner to prevent scraping
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(shareId) &&
+                       incoming().keys().hasAll(['ownerId', 'sourcePlanId', 'title', 'summary', 'startDateEpochDay', 'steps', 'completedCount', 'totalCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'sourcePlanId', 'title', 'summary', 'startDateEpochDay', 'targetDateEpochDay', 'steps', 'completedCount', 'totalCount', 'createdAt', 'updatedAt']) &&
+                       isValidSharedPlan(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(shareId) &&
+                       isValidSharedPlan(incoming()) &&
+                       existing().ownerId == request.auth.uid &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().sourcePlanId == existing().sourcePlanId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'targetDateEpochDay', 'steps', 'completedCount', 'totalCount', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(shareId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

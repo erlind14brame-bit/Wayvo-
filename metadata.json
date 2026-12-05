@@ -1,0 +1,6 @@
+{
+  "name": "Wayvo",
+  "description": "Turn any goal or life task into a clear, step-by-step plan powered by AI with due dates, dependencies, revisions, and cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
